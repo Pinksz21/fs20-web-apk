@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FS 20 Web Prototype - V3 (Save)</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1c242b; font-family: system-ui, -apple-system, sans-serif; color: #fff; }
+    #canvas-wrap { position: fixed; inset: 0; }
+    #hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .panel { pointer-events: auto; background: rgba(15, 21, 26, 0.82); border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 8px 12px; backdrop-filter: blur(6px); font-size: 13px; }
+    .stats { display: flex; gap: 14px; flex-wrap: wrap; font-weight: 600; }
+    .btn { pointer-events: auto; background: #2d6a4f; color: #fff; border: 1px solid #52b788; border-radius: 10px; padding: 9px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .btn.sec { background: #2b3a4a; border-color: #6c8aa6; }
+    .btn.warn { background: #7f4f24; border-color: #ddb892; }
+    .controls { display: flex; justify-content: space-between; align-items: flex-end; width: 100%; }
+    .dpad { pointer-events: auto; display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(2, 52px); gap: 6px; }
+    .pad-btn { background: rgba(20, 28, 35, 0.85); border: 1px solid rgba(255,255,255,0.22); border-radius: 12px; color: #fff; font-size: 18px; font-weight: 700; }
+    .actions { pointer-events: auto; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+    #shop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 20; align-items: center; justify-content: center; padding: 16px; }
+    #shop.open { display: flex; }
+    .shop-card { width: 100%; max-width: 420px; background: #162028; border: 1px solid rgba(255,255,255,0.18); border-radius: 16px; padding: 16px; }
+    .shop-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    #toast { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); background: rgba(20,28,35,0.92); border: 1px solid #52b788; padding: 7px 14px; border-radius: 999px; font-size: 12px; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+  <div id="toast">Salvo!</div>
+
+  <div id="hud">
+    <div class="row">
+      <div class="panel stats">
+        <div>💰 <span id="ui-money">50000</span></div>
+        <div>🌾 <span id="ui-grain">0</span> L</div>
+        <div>🚜 <span id="ui-machines">1</span></div>
+        <div>📷 <span id="ui-cam">Externa</span></div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+        <button class="btn" id="btn-shop">Loja</button>
+        <button class="btn sec" id="btn-cam">Câmera</button>
+        <button class="btn sec" id="btn-audio">Som: OFF</button>
+        <button class="btn warn" id="btn-save">Salvar</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="dpad">
+        <div></div>
+        <button class="pad-btn" data-dir="up">▲</button>
+        <div></div>
+        <button class="pad-btn" data-dir="left">◀</button>
+        <button class="pad-btn" data-dir="down">▼</button>
+        <button class="pad-btn" data-dir="right">▶</button>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btn-work">Trabalhar Campo</button>
+        <button class="btn sec" id="btn-sell">Vender Grãos</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="shop">
+    <div class="shop-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <strong>Loja de Máquinas</strong>
+        <button class="btn sec" id="btn-close-shop">Fechar</button>
+      </div>
+      <div class="shop-item">
+        <div>
+          <div><strong>Colheitadeira Extra</strong></div>
+          <small>+60% de rendimento por passada</small>
+        </div>
+        <button class="btn" id="buy-harvester">R$ 25.000</button>
+      </div>
+      <div class="shop-item">
+        <div>
+          <div><strong>Trator Pesado</strong></div>
+          <small>+velocidade e bônus de campo</small>
+        </div>
+        <button class="btn" id="buy-tractor">R$ 18.000</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script>
+    const SAVE_KEY = 'fs20_v3_save';
+    const defaultState = {
+      money: 50000,
+      grain: 0,
+      machines: 1,
+      hasHarvester: false,
+      hasTractor: false,
+      fieldStage: 0, // 0=cru, 1=arado, 2=pronto
+      tractorPos: { x: 0, z: 14 },
+      tractorRot: 0
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        return raw ? { ...defaultState, ...JSON.parse(raw) } : { ...defaultState };
+      } catch {
+        return { ...defaultState };
+      }
+    }
+
+    let state = loadState();
+    let camMode = 0; // 0 externa, 1 topo, 2 cabine
+    let audioEnabled = false, audioCtx = null, osc = null, gain = null;
+    const input = { up: false, down: false, left: false, right: false };
+
+    const toastEl = document.getElementById('toast');
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 1400);
+    }
+
+    function saveState() {
+      state.tractorPos = { x: tractor.position.x, z: tractor.position.z };
+      state.tractorRot = tractor.rotation.y;
+      localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+      showToast('Progresso salvo');
+    }
+
+    // Cena Three.js
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x78a8c8);
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 300);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.getElementById('canvas-wrap').appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x3d5a34, 1.1));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    dirLight.position.set(25, 40, 20);
+    scene.add(dirLight);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(120, 120),
+      new THREE.MeshLambertMaterial({ color: 0x4b7f3e })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    const fieldMat = new THREE.MeshLambertMaterial({ color: 0x5c4028 });
+    const field = new THREE.Mesh(new THREE.BoxGeometry(36, 0.25, 22), fieldMat);
+    field.position.set(0, 0.12, -4);
+    scene.add(field);
+
+    const tractor = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 1.8, 4.2),
+      new THREE.MeshLambertMaterial({ color: 0x2e7d32 })
+    );
+    body.position.y = 1.4;
+    tractor.add(body);
+
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 1.5, 2.0),
+      new THREE.MeshLambertMaterial({ color: 0x1b3b22 })
+    );
+    cabin.position.set(0, 2.8, -0.4);
+    tractor.add(cabin);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.9, 0.9, 0.7, 14);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x181a1c });
+    [[-1.3, 0.9, 1.3], [1.3, 0.9, 1.3], [-1.3, 0.9, -1.4], [1.3, 0.9, -1.4]].forEach(([x, y, z]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(x, y, z);
+      tractor.add(w);
+    });
+
+    tractor.position.set(state.tractorPos.x, 0, state.tractorPos.z);
+    tractor.rotation.y = state.tractorRot;
+    scene.add(tractor);
+
+    function syncVisuals() {
+      const colors = [0x5c4028, 0x8b5a2b, 0xd4a82a];
+      fieldMat.color.setHex(colors[state.fieldStage] || 0x5c4028);
+      document.getElementById('ui-money').textContent = Math.floor(state.money).toLocaleString('pt-BR');
+      document.getElementById('ui-grain').textContent = Math.floor(state.grain);
+      document.getElementById('ui-machines').textContent = state.machines;
+      document.getElementById('ui-cam').textContent = ['Externa', 'Topo', 'Cabine'][camMode];
+      document.getElementById('buy-harvester').disabled = state.hasHarvester;
+      document.getElementById('buy-harvester').textContent = state.hasHarvester ? 'Comprado' : 'R$ 25.000';
+      document.getElementById('buy-tractor').disabled = state.hasTractor;
+      document.getElementById('buy-tractor').textContent = state.hasTractor ? 'Comprado' : 'R$ 18.000';
+    }
+    syncVisuals();
+
+    // Áudio de motor simples
+    function toggleAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        osc = audioCtx.createOscillator();
+        gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = 55;
+        gain.gain.value = 0.0001;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+      }
+      audioEnabled = !audioEnabled;
+      document.getElementById('btn-audio').textContent = audioEnabled ? 'Som: ON' : 'Som: OFF';
+      if (!audioEnabled && gain) gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.05);
+    }
+
+    // Controles táteis
+    document.querySelectorAll('.pad-btn').forEach(btn => {
+      const dir = btn.dataset.dir;
+      const on = e => { e.preventDefault(); input[dir] = true; };
+      const off = e => { e.preventDefault(); input[dir] = false; };
+      btn.addEventListener('pointerdown', on);
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, off));
+    });
+
+    document.getElementById('btn-work').onclick = () => {
+      if (state.fieldStage === 0) {
+        state.fieldStage = 1;
+        showToast('Campo arado');
+      } else if (state.fieldStage === 1) {
+        state.fieldStage = 2;
+        showToast('Plantio concluído');
+      } else {
+        const bonus = (state.hasHarvester ? 1.6 : 1) * (state.hasTractor ? 1.25 : 1);
+        const gained = Math.round(1200 * bonus);
+        state.grain += gained;
+        state.fieldStage = 0;
+        showToast(`Colheita: +${gained} L`);
+      }
+      syncVisuals();
+      saveState();
+    };
+
+    document.getElementById('btn-sell').onclick = () => {
+      if (state.grain <= 0) return showToast('Sem grãos para vender');
+      const total = Math.round(state.grain * 2.5);
+      state.money += total;
+      state.grain = 0;
+      showToast(`Vendido: +R$ ${total}`);
+      syncVisuals();
+      saveState();
+    };
+
+    document.getElementById('btn-shop').onclick = () => document.getElementById('shop').classList.add('open');
+    document.getElementById('btn-close-shop').onclick = () => document.getElementById('shop').classList.remove('open');
+
+    document.getElementById('buy-harvester').onclick = () => {
+      if (state.hasHarvester || state.money < 25000) return showToast('Saldo insuficiente');
+      state.money -= 25000;
+      state.hasHarvester = true;
+      state.machines += 1;
+      syncVisuals();
+      saveState();
+    };
+
+    document.getElementById('buy-tractor').onclick = () => {
+      if (state.hasTractor || state.money < 18000) return showToast('Saldo insuficiente');
+      state.money -= 18000;
+      state.hasTractor = true;
+      state.machines += 1;
+      syncVisuals();
+      saveState();
+    };
+
+    document.getElementById('btn-cam').onclick = () => { camMode = (camMode + 1) % 3; syncVisuals(); };
+    document.getElementById('btn-audio').onclick = toggleAudio;
+    document.getElementById('btn-save').onclick = saveState;
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const speed = (state.hasTractor ? 15 : 10) * dt;
+      const turn = 2.2 * dt;
+      let moving = false;
+
+      if (input.left) { tractor.rotation.y += turn; moving = true; }
+      if (input.right) { tractor.rotation.y -= turn; moving = true; }
+      if (input.up) {
+        tractor.position.x -= Math.sin(tractor.rotation.y) * speed;
+        tractor.position.z -= Math.cos(tractor.rotation.y) * speed;
+        moving = true;
+      }
+      if (input.down) {
+        tractor.position.x += Math.sin(tractor.rotation.y) * speed * 0.7;
+        tractor.position.z += Math.cos(tractor.rotation.y) * speed * 0.7;
+        moving = true;
+      }
+
+      tractor.position.x = Math.max(-52, Math.min(52, tractor.position.x));
+      tractor.position.z = Math.max(-52, Math.min(52, tractor.position.z));
+
+      if (audioEnabled && osc && gain) {
+        osc.frequency.setTargetAtTime(moving ? 96 : 54, audioCtx.currentTime, 0.08);
+        gain.gain.setTargetAtTime(moving ? 0.06 : 0.025, audioCtx.currentTime, 0.08);
+      }
+
+      if (camMode === 0) {
+        const offset = new THREE.Vector3(0, 9, 15).applyAxisAngle(new THREE.Vector3(0, 1, 0), tractor.rotation.y);
+        camera.position.lerp(tractor.position.clone().add(offset), 0.1);
+        camera.lookAt(tractor.position.clone().add(new THREE.Vector3(0, 1.5, 0)));
+      } else if (camMode === 1) {
+        camera.position.lerp(tractor.position.clone().add(new THREE.Vector3(0, 32, 8)), 0.1);
+        camera.lookAt(tractor.position);
+      } else {
+        const cabPos = new THREE.Vector3(0, 3.6, -0.4).applyAxisAngle(new THREE.Vector3(0, 1, 0), tractor.rotation.y);
+        const look = new THREE.Vector3(0, 2.2, -12).applyAxisAngle(new THREE.Vector3(0, 1, 0), tractor.rotation.y);
+        camera.position.copy(tractor.position).add(cabPos);
+        camera.lookAt(tractor.position.clone().add(look));
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
